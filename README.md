@@ -170,6 +170,8 @@ at runtime.
 The inspector mirrors engine log lines into the JS console. Since 2.8.0 it queues them and relays them
 on the game thread, so it no longer runs V8 on UE's log thread (that crashed in `FInspector::Serialize`
 under load). It also ticks in `-game` runs of editor binaries now, where it used to stay silent.
+Devtools sessions work again with V8 14: the inspector sent V8's 8-bit protocol strings as if they were
+16-bit, so every message arrived garbled.
 
 
 ### UModule Package Manager

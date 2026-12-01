@@ -48,6 +48,33 @@ enum class EAgentImplType : uint8
 };
 
 namespace {
+	// Protocol text from V8 comes as an 8-bit view (Latin-1, one byte per character; what V8 14 sends)
+	// or a 16-bit view (UTF-16). Reading an 8-bit view as 16-bit packs two bytes into each character
+	// and reads past the end of the buffer.
+	TArray<TCHAR> InspectorStringToTCHARs(const v8_inspector::StringView& View)
+	{
+		const int32 Length = (int32)View.length();
+		TArray<TCHAR> Chars;
+		Chars.SetNumUninitialized(Length);
+		if (View.is8Bit())
+		{
+			const uint8_t* Source = View.characters8();
+			for (int32 Index = 0; Index < Length; ++Index)
+			{
+				Chars[Index] = (TCHAR)Source[Index];
+			}
+		}
+		else
+		{
+			const uint16_t* Source = View.characters16();
+			for (int32 Index = 0; Index < Length; ++Index)
+			{
+				Chars[Index] = (TCHAR)Source[Index];
+			}
+		}
+		return Chars;
+	}
+
 	class AgentImpl : public v8_inspector::V8Inspector::Channel, public TSharedFromThis<AgentImpl>
 	{
 	public:
@@ -178,19 +205,8 @@ namespace {
 
 		void sendMessageToFrontend(std::unique_ptr<v8_inspector::StringBuffer> message)
 		{
-			auto view = message->string();
-			TArray<uint16> str;
-			str.Append(view.characters16(), view.length());
-			str.Add(0);
-
-			// For platforms in where TCHAR is not 16 bit.
-			TArray<TCHAR> chars;
-			for (auto ch : str)
-			{
-				chars.Add(ch);
-			}
-
-			FTCHARToUTF8 utf8(chars.GetData());
+			TArray<TCHAR> chars = InspectorStringToTCHARs(message->string());
+			FTCHARToUTF8 utf8(chars.GetData(), chars.Num());
 			sendMessage(utf8.Get(), utf8.Length());
 		}
 
@@ -329,19 +345,8 @@ namespace {
 
 		void sendMessageToFrontend(std::unique_ptr<v8_inspector::StringBuffer> message)
 		{
-			auto view = message->string();
-			TArray<uint16> str;
-			str.Append(view.characters16(), view.length());
-			str.Add(0);
-
-			// For platforms in where TCHAR is not 16 bit.
-			TArray<TCHAR> chars;
-			for (auto ch : str)
-			{
-				chars.Add(ch);
-			}
-
-			FTCHARToUTF8 utf8(chars.GetData());
+			TArray<TCHAR> chars = InspectorStringToTCHARs(message->string());
+			FTCHARToUTF8 utf8(chars.GetData(), chars.Num());
 			sendMessage(utf8.Get(), utf8.Length());
 		}
 
