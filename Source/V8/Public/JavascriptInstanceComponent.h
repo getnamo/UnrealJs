@@ -68,6 +68,7 @@ public:
 	FString DefaultScript;
 
 
+	/** Opens a V8 devtools inspector (a websocket server on InspectorPort) when the instance starts. Game thread instances only. Off by default. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Javascript Instance Inspector")
 	bool bCreateInspectorOnInstanceStartup;
 

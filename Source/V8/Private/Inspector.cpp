@@ -29,13 +29,8 @@ THIRD_PARTY_INCLUDES_START
 #include "libplatform/libplatform.h"
 THIRD_PARTY_INCLUDES_END
 
-#if WITH_EDITOR 
-#include "TickableEditorObject.h"
-typedef FTickableEditorObject FTickableAnyObject;
-#else
-#include "Tickable.h"
-typedef FTickableGameObject FTickableAnyObject;
-#endif
+#include "Containers/Ticker.h"
+#include "Misc/ScopeLock.h"
 
 #include "Helpers.h"
 #include "Translator.h"
@@ -394,7 +389,7 @@ namespace {
 }
 
 
-class FInspector : public IJavascriptInspector, public FTickableAnyObject, public v8_inspector::V8InspectorClient, public FOutputDevice
+class FInspector : public IJavascriptInspector, public v8_inspector::V8InspectorClient, public FOutputDevice
 {
 public:
 	Isolate* isolate_;
@@ -407,6 +402,25 @@ public:
 	lws_context* WebSocketContext;
 	lws_protocols* WebSocketProtocols;
 	int32 Port;
+
+	// Ticks on the game thread in every build and mode: editor, PIE, -game with editor binaries
+	// (where an FTickableEditorObject never ticks) and packaged games.
+	FTSTicker::FDelegateHandle TickerHandle;
+
+	// Engine log lines waiting to be relayed to the JS console. GLog calls Serialize on whichever
+	// thread it likes (with its dedicated log thread, that is where every output device that is not
+	// thread-safe runs), but V8 may only be entered from the game thread that owns the isolate. So
+	// Serialize only queues, and Tick relays the queue on the game thread.
+	struct FPendingLogLine
+	{
+		FString Text;
+		FName Category;
+		ELogVerbosity::Type Verbosity;
+	};
+	static constexpr int32 MaxPendingLogLines = 4096;
+	FCriticalSection PendingLogLock;
+	TArray<FPendingLogLine> PendingLogLines;
+	int32 DroppedLogLines{ 0 };
 
 	FString WebSocketDebuggerUrl() const
 	{
@@ -453,16 +467,25 @@ public:
 		}
 		UE_LOG(Javascript, Log, TEXT("open %s"), *DevToolsFrontEndUrl());
 
+		TickerHandle = FTSTicker::GetCoreTicker().AddTicker(TEXT("FV8Inspector"), 0.0f, [this](float DeltaTime)
+		{
+			Tick(DeltaTime);
+			return true;
+		});
+
 		InstallRelay();
 	}
 
 	~FInspector()
 	{
+		// Stop the relay first: RemoveOutputDevice waits for a Serialize running on another thread to return
+		UninstallRelay();
+
+		FTSTicker::RemoveTicker(TickerHandle);
+
 		Uninstall();
 
 		context_.Reset();
-
-		UninstallRelay();
 	}
 
 	void InstallRelay()
@@ -479,60 +502,97 @@ public:
 		}
 	}
 
+	// Any thread. Never touches V8: see PendingLogLines.
 	virtual void Serialize(const TCHAR* V, ELogVerbosity::Type Verbosity, const class FName& Category) override
 	{
-		//temp disable - start pt
-		
-		static FName NAME_Javascript("Javascript");
+		static const FName NAME_Javascript("Javascript");
 
-		if (Category != NAME_Javascript)
+		// Script output is in the JS console already; SetColor lines carry a color, not text
+		if (Category == NAME_Javascript || Verbosity == ELogVerbosity::SetColor)
 		{
-			HandleScope handle_scope(isolate_);
+			return;
+		}
 
-			FIsolateHelper I(isolate_);
-			auto context_ = context();
-			Isolate::Scope isolate_scope(isolate_);
-			Context::Scope context_scope(context_);
+		FScopeLock Lock(&PendingLogLock);
+		if (PendingLogLines.Num() < MaxPendingLogLines)
+		{
+			PendingLogLines.Add(FPendingLogLine{ FString(V), Category, (ELogVerbosity::Type)(Verbosity & ELogVerbosity::VerbosityMask) });
+		}
+		else
+		{
+			++DroppedLogLines;
+		}
+	}
 
-			TryCatch try_catch(isolate_);
-			
-			
-			v8::MaybeLocal<v8::Value> maybe_console = context_->Global()->Get(context_, I.Keyword("console"));
-			
-			if (!maybe_console.IsEmpty())
+	// Game thread only (from Tick)
+	void RelayPendingLogLines()
+	{
+		TArray<FPendingLogLine> Lines;
+		int32 Dropped = 0;
+		{
+			FScopeLock Lock(&PendingLogLock);
+			Lines = MoveTemp(PendingLogLines);
+			PendingLogLines.Reset();
+			Dropped = DroppedLogLines;
+			DroppedLogLines = 0;
+		}
+
+		if (Lines.Num() == 0 && Dropped == 0)
+		{
+			return;
+		}
+
+		Isolate::Scope isolate_scope(isolate_);
+		HandleScope handle_scope(isolate_);
+
+		FIsolateHelper I(isolate_);
+		auto context_ = context();
+		Context::Scope context_scope(context_);
+
+		TryCatch try_catch(isolate_);
+
+		Local<Value> console_value;
+		if (!context_->Global()->Get(context_, I.Keyword("console")).ToLocal(&console_value) || !console_value->IsObject())
+		{
+			return;
+		}
+		auto console = console_value.As<v8::Object>();
+
+		auto CallConsole = [&](const char* Method, int Argc, Local<Value>* Argv)
+		{
+			Local<Value> function;
+			if (console->Get(context_, I.Keyword(Method)).ToLocal(&function) && function->IsFunction())
 			{
-				auto console = maybe_console.ToLocalChecked().As<v8::Object>();
+				(void)function.As<v8::Function>()->Call(context_, console, Argc, Argv);
+			}
+		};
 
-				auto method =
-					Verbosity == ELogVerbosity::Fatal || Verbosity == ELogVerbosity::Error ? I.Keyword("$error") :
-					Verbosity == ELogVerbosity::Warning ? I.Keyword("$warn") :
-					Verbosity == ELogVerbosity::Display ? I.Keyword("info") :
-					I.Keyword("$log");
-
-				
-				auto maybe_function = console->Get(context_, method);
-
-				if (!maybe_function.IsEmpty())
-				{
-					auto function = maybe_function.ToLocalChecked().As<v8::Function>();
-
-					if (Verbosity == ELogVerbosity::Display)
-					{
-						v8::Handle<v8::Value> argv[2];
-						argv[0] = I.String(FString::Printf(TEXT("%%c%s: %s"), *Category.ToString(), V));
-						argv[1] = I.String(TEXT("color:gray"));
-						(void)function->Call(context(), console, 2, argv);
-					}
-					else
-					{
-						v8::Handle<v8::Value> argv[1];
-						argv[0] = I.String(FString::Printf(TEXT("%s: %s"), *Category.ToString(), V));
-						(void)function->Call(context(), console, 1, argv);
-					}
-				}
+		for (const FPendingLogLine& Line : Lines)
+		{
+			if (Line.Verbosity == ELogVerbosity::Display)
+			{
+				Local<Value> argv[2] = {
+					I.String(FString::Printf(TEXT("%%c%s: %s"), *Line.Category.ToString(), *Line.Text)),
+					I.String(TEXT("color:gray"))
+				};
+				CallConsole("info", 2, argv);
+			}
+			else
+			{
+				const char* Method =
+					Line.Verbosity == ELogVerbosity::Fatal || Line.Verbosity == ELogVerbosity::Error ? "$error" :
+					Line.Verbosity == ELogVerbosity::Warning ? "$warn" :
+					"$log";
+				Local<Value> argv[1] = { I.String(FString::Printf(TEXT("%s: %s"), *Line.Category.ToString(), *Line.Text)) };
+				CallConsole(Method, 1, argv);
 			}
 		}
-		/* Disable above when you need to test inspector */
+
+		if (Dropped > 0)
+		{
+			Local<Value> argv[1] = { I.String(FString::Printf(TEXT("Inspector: %d engine log lines were dropped while the game thread was busy"), Dropped)) };
+			CallConsole("$warn", 1, argv);
+		}
 	}
 
 	virtual void Destroy() override
@@ -579,23 +639,19 @@ public:
 		return context();
 	}
 
-	virtual void Tick(float DeltaTime) override
+	// Game thread, from the core ticker
+	void Tick(float DeltaTime)
 	{
+		QUICK_SCOPE_CYCLE_COUNTER(STAT_FV8Inspector_Tick);
+
+		// Relay first so the console messages this produces go out with this tick's websocket service
+		RelayPendingLogLines();
+
 		if (IsAlive)
 		{
 			lws_service(WebSocketContext, 0);
 			lws_callback_on_writable_all_protocol(WebSocketContext, &WebSocketProtocols[0]);
 		}
-	}
-
-	virtual bool IsTickable() const override
-	{
-		return true;
-	}
-
-	virtual TStatId GetStatId() const override
-	{
-		RETURN_QUICK_DECLARE_CYCLE_STAT(FV8Inspector, STATGROUP_Tickables);
 	}
 
 	// a object of this type is associated by libwebsocket to every connected session.

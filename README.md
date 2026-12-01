@@ -67,7 +67,8 @@ These **must** match the gn args the lib was built with or every V8 handle silen
 ## Tests
 
 C++ automation tests run headless. `UnrealJS.V8.*` spawn and manipulate real actors from JavaScript
-and cover binary data (typed arrays into `TArray`s, memory views detached on release);
+and cover binary data (typed arrays into `TArray`s, memory views detached on release) and the
+inspector's log relay (lines logged on other threads reach JS only from the game thread);
 `UnrealJS.Async.*` cover `Async.Lambda` workers (messaging, one-shot cleanup, runaway termination,
 reload soak through `UJavascriptInstanceComponent::Reload()`).
 
@@ -157,6 +158,18 @@ A javascript component with more fine-grained control over features exposed to j
 [![exposure.png](https://i.imgur.com/cZsjeRn.png)](https://twitter.com/getnamo/status/1271772156611817472)
 
 See https://github.com/getnamo/UnrealJs/blob/master/Source/V8/Public/JavascriptInstanceComponent.h for detailed API.
+
+#### Inspector (devtools)
+
+`bCreateInspectorOnInstanceStartup` is **off by default** since 2.8.0 (it used to be on). When it is on,
+every game-thread instance opens a V8 devtools websocket server on `InspectorPort` (9229), packaged
+games included, so turn it on only where you want to debug. Connect with
+`devtools://devtools/bundled/inspector.html?v8only=true&ws=127.0.0.1:9229`, or call `CreateInspector`
+at runtime.
+
+The inspector mirrors engine log lines into the JS console. Since 2.8.0 it queues them and relays them
+on the game thread, so it no longer runs V8 on UE's log thread (that crashed in `FInspector::Serialize`
+under load). It also ticks in `-game` runs of editor binaries now, where it used to stay silent.
 
 
 ### UModule Package Manager

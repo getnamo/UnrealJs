@@ -11,7 +11,7 @@ UJavascriptInstanceComponent::UJavascriptInstanceComponent(const FObjectInitiali
 {
 	PrimaryComponentTick.bCanEverTick = true;
 	bWantsInitializeComponent = true;
-	bCreateInspectorOnInstanceStartup = true;
+	bCreateInspectorOnInstanceStartup = false;
 	InspectorPort = 9229;
 
 	Instance = nullptr;
