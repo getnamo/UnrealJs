@@ -165,7 +165,7 @@ FString UJavascriptLibrary::GetDeoptInfo_Stack(FJavascriptProfileNode Node, int3
 	const auto& infos = reinterpret_cast<const CpuProfileNode*>(Node.Node)->GetDeoptInfos();
 	for (const auto& frame : infos[index].stack)
 	{
-		out.Append(FString::Printf(TEXT("%d:%d"), frame.script_id, frame.position));
+		out.Append(FString::Printf(TEXT("%d:%llu"), frame.script_id, static_cast<unsigned long long>(frame.position)));
 	}
 	return out;
 }

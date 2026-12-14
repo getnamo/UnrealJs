@@ -1,6 +1,7 @@
 #include "JavascriptSharedMemoryRegion.h"
 #include "JavascriptSemaphore.h"
 #include "JavascriptContext.h"
+#include "Misc/EngineVersionComparison.h"
 
 //@HACK : Current windows implementation creates 'global' shared memory handle which requires privilege.
 #if PLATFORM_WINDOWS
@@ -36,7 +37,8 @@ struct FWindowsPlatformMemory_Local : public FWindowsPlatformMemory
 };
 
 // @HACK : Dirty hack for monolithic build
-#if !IS_MONOLITHIC
+// UE 5.9 exports this constructor from Core; older modular builds need the local definition.
+#if !IS_MONOLITHIC && UE_VERSION_OLDER_THAN(5, 9, 0)
 FGenericPlatformMemory::FSharedMemoryRegion::FSharedMemoryRegion(const FString& InName, uint32 InAccessMode, void* InAddress, SIZE_T InSize)
 	: AccessMode(InAccessMode)
 	, Address(InAddress)
@@ -113,8 +115,8 @@ FPlatformMemory::FSharedMemoryRegion* FWindowsPlatformMemory_Local::MapNamedShar
 	if (Ptr == NULL)
 	{
 		DWORD ErrNo = GetLastError();
-		UE_LOG(LogHAL, Warning, TEXT("MapViewOfFile(mapping=0x%x, access=0x%x, OffsetHigh=0, OffsetLow=0, NumBytes=%u) failed with GetLastError() = %d"),
-			Mapping, OpenMappingAccess, Size,
+		UE_LOG(LogHAL, Warning, TEXT("MapViewOfFile(mapping=%p, access=0x%x, OffsetHigh=0, OffsetLow=0, NumBytes=%llu) failed with GetLastError() = %d"),
+			Mapping, OpenMappingAccess, static_cast<unsigned long long>(Size),
 			ErrNo
 			);
 
@@ -149,7 +151,7 @@ bool FWindowsPlatformMemory_Local::UnmapNamedSharedMemoryRegion(FSharedMemoryReg
 			bAllSucceeded = false;
 
 			int ErrNo = GetLastError();
-			UE_LOG(LogHAL, Warning, TEXT("CloseHandle(handle=0x%x) failed with GetLastError() = %d"),
+			UE_LOG(LogHAL, Warning, TEXT("CloseHandle(handle=%p) failed with GetLastError() = %d"),
 				WindowsRegion->GetMapping(),
 				ErrNo
 				);

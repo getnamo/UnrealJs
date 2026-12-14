@@ -6,7 +6,7 @@ See upstream for wiki/instructions, API is largely the same: https://github.com/
 
 ## V8 version
 
-This fork targets **UE 5.8** and embeds **V8 14.6.202** (built from the `branch-heads/14.6`
+This fork targets **UE 5.9** and embeds **V8 14.6.202** (built from the `branch-heads/14.6`
 stable line; upgraded in 2.0.0 from the long-standing V8 7.4.288). V8 is linked as a single
 monolithic static library per platform:
 
@@ -21,11 +21,11 @@ monolithic static library per platform:
 
 The prebuilt V8 monolith + headers ship under `ThirdParty/v8/` (libs via the `v8-*-libs.7z`
 release archive / `install-v8-libs`), so for normal use you only need to enable the plugin and
-build your project as usual (UE 5.8).
+build your project as usual (UE 5.9).
 
 ### Android notes
 
-- armv7 is not supported (UE 5.8 only builds arm64 and x86_64 for Android).
+- armv7 is not supported (UE 5.9 only builds arm64 and x86_64 for Android).
 - With the Launcher (installed) engine, keep your project's **NDK API Level** at the engine's
   `android-26` (Project Settings → Android SDK, or `NDKAPILevelOverride=android-26` in
   `DefaultEngine.ini`). Compiling project/plugin code for API 29+ against the engine's prebuilt

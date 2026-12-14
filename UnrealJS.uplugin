@@ -1,9 +1,9 @@
-﻿{
+{
   "FileVersion": 3,
   "FriendlyName": "Unreal.js - Javascript Runtime",
-  "Version": 8,
-  "VersionName": "2.8.0",
-  "EngineVersion": "5.8.0",
+  "Version": 9,
+  "VersionName": "2.9.0",
+  "EngineVersion": "5.9.0",
   "Description": "Javascript powered UnrealEngine",
   "Category": "Programming",
   "CreatedBy": "NCSOFT Corporation, Getnamo & Contributors",
